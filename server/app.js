@@ -1,51 +1,6 @@
 //app.js
-let {
-  stopsData,
-  stopTimesData,
-  routesData,
-  tripsData,
-  calendarData,
-  downloadGtfs,
-  downloadRT,
-  reloadGtfsData
-} = require("./data");
-
-
-function scheduleGtfsUpdate() {
-  const now = new Date();
-
-  const nextMidnight = new Date(now);
-  nextMidnight.setHours(24, 0, 0, 0);
-
-  const timeUntilMidnight = nextMidnight - now;
-
-  console.log(
-    `GTFS: zaplanowano aktualizację na ${nextMidnight.toLocaleString("pl-PL")}`
-  );
-
-  setTimeout(async () => {
-    try {
-      await downloadGtfs();
-      reloadGtfsData();
-    } catch (err) {
-      console.error("Błąd aktualizacji GTFS:", err);
-    }
-
-    setInterval(async () => {
-      try {
-        await downloadGtfs();
-        reloadGtfsData();
-      } catch (err) {
-        console.error("Błąd aktualizacji GTFS:", err);
-      }
-    }, 24 * 60 * 60 * 1000);
-
-  }, timeUntilMidnight);
-}
-//updateGtfs();
-scheduleGtfsUpdate();
-
-const currentDate = new Date();
+// dane czytamy przez "data.<nazwa>" przy każdym użyciu: po aktualizacji GTFS dostajemy świeże tablice
+const data = require("./data");
 
 function normTime(time) {
   let [h, m, s] = time.split(":").map(Number);
@@ -81,123 +36,110 @@ function czas(depTime, curTime, delay = 0) {
   return Math.floor(diffSeconds / 60);
 }
 
-function getActiveServiceIds() {
-  const days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const DAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const toYmd = d => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
 
-  const currentDate = new Date();
-  const currentDay = days[currentDate.getDay()];
+// usługi (service_id) kursujące w danym dniu: dzień tygodnia + okres ważności z calendar.txt,
+// a potem wyjątki z calendar_dates.txt (1 = usługa dodana tego dnia, 2 = usługa odwołana)
+function getActiveServiceIds(now = new Date()) {
+  const ymd = toYmd(now);
+  const day = DAY_NAMES[now.getDay()];
 
-  return calendarData
-    .filter(service => service[currentDay] === "1")
-    .map(service => service.service_id);
+  const active = new Set();
+  for (const service of data.calendarData) {
+    if (service[day] !== "1") continue;
+    if (service.start_date && ymd < service.start_date) continue;
+    if (service.end_date && ymd > service.end_date) continue;
+    active.add(service.service_id);
+  }
+
+  const exceptions = exceptionsByDate.get(ymd);
+  if (exceptions) {
+    exceptions.added.forEach(id => active.add(id));
+    exceptions.removed.forEach(id => active.delete(id));
+  }
+  return active;
 }
 //=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
-const profiles = [
-  {
-    name: "Unijna",
-    trackedTrips: []
-  },
-  {
-    name: "Os. Lubonianka",
-    trackedTrips: []
-  },
-  {
-    name: "Sikorskiego",
-    trackedTrips: []
-  },
-  {
-    name: "Górczyn",
-    trackedTrips: []
-  }
-];
 
-let finalStopMap = new Map();
-function buildFinalStopMap() {
-  finalStopMap = new Map();
+// indeksy liczone z danych GTFS; przebudowywane po każdej aktualizacji rozkładu
+let finalStopMap = new Map();   // trip_id -> ostatni przystanek kursu
+let tripById = new Map();       // trip_id -> kurs
+let exceptionsByDate = new Map(); // data (RRRRMMDD) -> { added, removed }: zbiory service_id
 
-  stopTimesData.forEach(row => {
+function rebuildIndexes() {
+  tripById = new Map(data.tripsData.map(t => [t.trip_id, t]));
+
+  const map = new Map();
+  data.stopTimesData.forEach(row => {
     const tripId = row.trip_id;
     const seq = Number(row.stop_sequence);
 
-    const existing = finalStopMap.get(tripId);
+    const existing = map.get(tripId);
 
     if (!existing || seq > existing.stopSequence) {
-      finalStopMap.set(tripId, {
+      map.set(tripId, {
         stopId: row.stop_id,
         stopSequence: seq,
         arrivalTime: row.arrival_time
       });
     }
   });
+  finalStopMap = map;
 
-  console.log(`Zbudowano mapę. Size: ${finalStopMap.size}`);
+  const exceptions = new Map();
+  data.calendarDatesData.forEach(row => {
+    const type = String(row.exception_type).trim();
+    if (type !== "1" && type !== "2") return;
+    const date = String(row.date).trim();
+    if (!exceptions.has(date)) exceptions.set(date, { added: new Set(), removed: new Set() });
+    exceptions.get(date)[type === "1" ? "added" : "removed"].add(row.service_id);
+  });
+  exceptionsByDate = exceptions;
+
+  console.log(`Zbudowano indeksy. Kursy: ${tripById.size}, ostatnie przystanki: ${finalStopMap.size}, dni z wyjątkami kalendarza: ${exceptionsByDate.size}`);
 }
 
-const trackRoute = (profileIndex, stopName, line, course) => {
-  const trackedTrips = profiles[profileIndex].trackedTrips
-  
-  const matchingStops = stopsData
-    .filter(row => row.stop_name == stopName)
-    .map(row => row.stop_id);
+data.onReload(rebuildIndexes);
+rebuildIndexes();
 
-  const matchingTrips = tripsData
-    .filter(row => row.route_id == line)
-    .filter(row => row.trip_headsign == course)
-    .map(row => row.trip_id);
+// opóźnienia z feedu RT: tworzymy raz na feed mapę trip_id -> opóźnienie (zamiast przeszukiwać feed dla każdego kursu)
+const delayCache = new WeakMap();
 
-  const matchingStopTimes = stopTimesData
-    .filter(row => matchingStops.includes(row.stop_id))
-    .filter(row => matchingTrips.includes(row.trip_id));
+function delaysByTrip(feed) {
+  let map = delayCache.get(feed);
+  if (map) return map;
 
-  
-  matchingStopTimes.forEach(row => {
-    const alreadyTracked = trackedTrips.some(item =>
-      item.tripId == row.trip_id &&
-      item.stopId == row.stop_id
-    );
+  map = new Map();
+  for (const entity of feed.entity || []) {
+    const update = entity.tripUpdate;
+    const tripId = update && update.trip && update.trip.tripId;
+    const first = update && update.stopTimeUpdate && update.stopTimeUpdate[0];
 
-    if (!alreadyTracked) {
-      trackedTrips.push({
-        tripId: row.trip_id,
-        stopId: row.stop_id
-      });
-    }
-  });
-  //console.log(trackedTrips);
-};
+    if (!tripId || !first || first.stopSequence == 0 || map.has(tripId)) continue;
+
+    const delay = first.arrival ? first.arrival.delay : (first.departure ? first.departure.delay : 0);
+    map.set(tripId, delay);
+  }
+  delayCache.set(feed, map);
+  return map;
+}
 
 const getDelay = async (trip, feed) => {
-    //console.log(`Trip: ${trip}`)
-    const newFeed = feed.entity
-    .map(d => ({
-        tripId: d.tripUpdate.trip.tripId,
-        stopTimeUpdate: d.tripUpdate.stopTimeUpdate,
-        trip: d.tripUpdate.trip
-    }))
-    .filter(row => row.tripId == trip)
-    .map(d => ({
-        tripId: d.tripId,
-        delay: d.stopTimeUpdate[0].arrival.delay,
-        stopSeq: d.stopTimeUpdate[0].stopSequence
-    }))
-    .filter(d => d.stopSeq!=0)
-    //console.log(newFeed)
-    if (newFeed[0]) return newFeed[0].delay;
-    else return 0;
-}
-
-const tripById = new Map(tripsData.map(t => [t.trip_id, t]));
+  const delay = delaysByTrip(feed).get(trip);
+  return delay === undefined ? 0 : delay;
+};
 
 const buildTrackedTrips = (stopName, lines) => {
   const stopIds = new Set(
-    stopsData.filter(row => row.stop_name == stopName).map(row => row.stop_id)
+    data.stopsData.filter(row => row.stop_name == stopName).map(row => row.stop_id)
   );
 
   // linia -> zbiór wybranych kierunków
   const wanted = new Map(lines.map(l => [String(l.line), new Set(l.headsigns)]));
 
   const matchingTrips = new Set(
-    tripsData
+    data.tripsData
       .filter(row => {
         const heads = wanted.get(String(row.route_id));
         return heads && heads.has(row.trip_headsign);
@@ -207,7 +149,7 @@ const buildTrackedTrips = (stopName, lines) => {
 
   const seen = new Set();
 
-  return stopTimesData.filter(row => {
+  return data.stopTimesData.filter(row => {
     if (!stopIds.has(row.stop_id) || !matchingTrips.has(row.trip_id)) return false;
 
     const key = `${row.trip_id}|${row.stop_id}`;
@@ -255,12 +197,9 @@ const showDepartures = async (qty = 5, rows, feed) => {
 
 
 
-//main()
-buildFinalStopMap();
-
 module.exports = {
-  trackRoute,
   showDepartures,
-  profiles,
-  buildTrackedTrips
+  buildTrackedTrips,
+  getDelay,
+  getActiveServiceIds
 };

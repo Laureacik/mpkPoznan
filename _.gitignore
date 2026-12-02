@@ -1,0 +1,7 @@
+node_modules/
+server/dynamicGTFS/
+server/dynamicGTFS.new/
+server/dynamicGTFS.old/
+GTFS.zip
+*.log
+.env

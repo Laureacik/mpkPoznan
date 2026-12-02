@@ -7,7 +7,47 @@ if (!state) state = defaultState();
 // odrzuć stare wpisy w poprzednim formacie (bez listy linii)
 state.profiles = (state.profiles || []).filter(p => Array.isArray(p.lines));
 
+// "Luboń/Unijna" -> "Unijna"
+function stopSuggestion(stopName) {
+  return stopName.slice(stopName.indexOf("/") + 1);
+}
 
+function reduceTextSize(element, reducePercent = 5, minSizeEm = 1) {
+  element.style.whiteSpace = 'nowrap';
+  element.style.fontSize = '';
+  let currentSize = parseFloat(window.getComputedStyle(element).fontSize);
+
+  while (element.scrollWidth > element.clientWidth && currentSize > minSizeEm) {
+    currentSize *= (1 - reducePercent / 100);
+    element.style.fontSize = `${currentSize}em`;
+  }
+}
+
+// profile zapisane wcześniej nie mają własnej nazwy: bierzemy nazwę przystanku
+state.profiles.forEach(p => { if (!p.displayName) p.displayName = stopSuggestion(p.name); });
+
+const svgBusStop =`
+<path stroke="none" d="M0 0h24v24H0z" fill="none" />
+	<path d="M3 4a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -4" />
+	<path d="M16 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" />
+	<path d="M10 5h7c2.761 0 5 3.134 5 7v5h-2" />
+	<path d="M16 17h-8" />
+	<path d="M16 5l1.5 7h4.5" />
+	<path d="M9.5 10h7.5" />
+	<path d="M12 5v5" />
+	<path d="M5 9v11" />
+`
+const svgPencil = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-pencil">
+	<path stroke="none" d="M0 0h24v24H0z" fill="none" />
+	<path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+	<path d="M13.5 6.5l4 4" />
+</svg>`
+const svgTrash =`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-trash"><path stroke="none" d="M0 0h24v24H0z" fill="none" /><path d="M4 7l16 0" /><path d="M10 11l0 6" /><path d="M14 11l0 6" /><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12" /><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3" /></svg>`
+const svgArrowNarrowRight =`
+<path stroke="none" d="M0 0h24v24H0z" fill="none" />
+	<path d="M5 12l14 0" />
+	<path d="M15 16l4 -4" />
+	<path d="M15 8l4 4" />`
 const svgBus = `
   <g>
     <path d="M503.467,153.6H25.6c-4.71,0-8.533,3.823-8.533,8.533v90.334L2.5,267.034c-1.604,1.596-2.5,3.772-2.5,6.033V332.8
@@ -91,6 +131,11 @@ function saveState(state) {
 
 let profilesData = [];
 
+const departuresList = document.querySelector("#departuresList");
+const showMoreBtn = document.querySelector("#showMore");
+let extraScreens = 0;          // ile razy użytkownik kliknął "Pokaż więcej"
+let lastRenderedProfile = "";  // do zerowania "Pokaż więcej" przy zmianie profilu
+
 
 
 async function loadProfiles() {
@@ -100,17 +145,20 @@ async function loadProfiles() {
     return;
   }
 
+  const sent = state.profiles.slice();   // profile, o które pytamy (kolejność = kolejność odpowiedzi)
+
   try {
     const response = await fetch("/api/departures", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        profiles: state.profiles.map(p => ({ name: p.name, lines: p.lines }))
+        profiles: sent.map(p => ({ name: p.name, lines: p.lines }))
       })
     });
     if (!response.ok) throw new Error(`Błąd HTTP: ${response.status}`);
 
-    profilesData = await response.json();
+    const data = await response.json();
+    profilesData = data.map((p, i) => ({ ...p, displayName: sent[i]?.displayName }));
     renderDepartures();
   } catch (err) {
     console.error("Błąd funkcji loadProfiles:", err);
@@ -118,9 +166,8 @@ async function loadProfiles() {
 }
 
 function renderDepartures() {
-  const container = document.querySelector("div.schedule");
+  const container = departuresList;
   const header = document.querySelector(".showNavBar h1");
-  let timeStyle = localStorage.getItem("timeStyle")
 
   container.innerHTML = "";
 
@@ -129,51 +176,130 @@ function renderDepartures() {
   const profile = profilesData[chosenProfile];
   if (!profile) {
     header.textContent = "Brak przystanków";
+    showMoreBtn.hidden = true;
     return;
   }
-  header.textContent = profile.profileName.slice(profile.profileName.indexOf("/")+1);
+
+  const profileKey = `${profile.profileName}|${profile.displayName}`;
+  if (profileKey !== lastRenderedProfile) {
+    extraScreens = 0;
+    lastRenderedProfile = profileKey;
+  }
+  header.textContent = profile.displayName || stopSuggestion(profile.profileName);
+  reduceTextSize(header)
 
   const departures = profile.departures;
 
   const timeToDep = (timeToDep, depTime) => {
-    if(timeStyle == 'false') return `${depTime.slice(0,-3)}`;
+    if (!settings.timeMinutes) return depTime.slice(0,-3);
     if (Number(timeToDep) > 59) return ">1godz";
     if (Number(timeToDep) === 0) return "Odjazd";
     return `${timeToDep}min`;
   };
 
-  const isDelayed = (delay) => {
-    let delayMins = Math.floor(Number(delay)/60)
-    if (delayMins == 0) return `">Na czas`;
-  return `delayed">Opóźnienie: +${delayMins} min`;
+  const delayInfo = (delay) => {
+    const delayMins = Math.floor(Number(delay) / 60);
+    return delayMins == 0
+      ? { text: "Na czas", delayed: false }
+      : { text: `Opóźnienie: ${delayMins} min`, delayed: true };
   };
 
   departures.forEach(dep => {
     const svg = (dep.routeId / 100 >= 1) ? svgBus : svgTram;
     const card = document.createElement("div");
     card.className = "departureCard";
+    // szablon bez danych z serwera; teksty wstawiamy niżej przez textContent (bez ryzyka wstrzyknięcia HTML)
     card.innerHTML = `
       <div class="upperRow">
-        <span class="line">${dep.routeId}</span>
-        <span class="endStop">${dep.headsign}</span>
-        <span class="timeToDep">${timeToDep(dep.timeToDep, dep.depTime)}</span>  
+        <span class="line"></span>
+        <span class="endStop"></span>
+        <span class="timeToDep"></span>
       </div>
       <div class="lowerRow">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">${svg}</svg>
         <span class="depArrTime">
-          ${dep.depTime.slice(0,-3)} 
-          <i class="ti ti-arrow-narrow-right"></i>
-          ${dep.arrTime.slice(0,-3)}
+          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-arrow-narrow-right">${svgArrowNarrowRight}</svg>
         </span>
-        <span class="status${isDelayed(dep.delay)}</span>
-      </div>      
+        <span class="status"></span>
+      </div>
     `;
+
+    const info = delayInfo(dep.delay);
+    card.querySelector(".line").textContent = dep.routeId;
+    card.querySelector(".endStop").textContent = dep.headsign;
+    card.querySelector(".timeToDep").textContent = timeToDep(dep.timeToDep, dep.depTime);
+
+    const depArr = card.querySelector(".depArrTime");
+    depArr.prepend(`${dep.depTime.slice(0,-3)} `);
+    depArr.append(` ${dep.arrTime.slice(0,-3)}`);
+
+    const status = card.querySelector(".status");
+    status.textContent = info.text;
+    status.classList.toggle("delayed", info.delayed);
+
     //<hr>
     //<span>TEST: tmToDep: ${dep.timeToDep} | depTm: ${dep.depTime} | cmpTm: ${dep.compTime} | rwTm: ${dep.rawTime} | dly: ${dep.delay} | arrTm: ${dep.arrTime} </span>
       
     container.appendChild(card);
   });
+
+  fitDepartures();
 }
+
+// ile kart o stałej wysokości zmieści się w dostępnym miejscu
+function countFit(firstTop, pitch, cardHeight, limit) {
+  if (pitch <= 0) return 0;
+  const gap = pitch - cardHeight;
+  return Math.floor((limit - firstTop + gap) / pitch);
+}
+
+// pokazuje tyle kart, ile mieści się na ekranie (plus te dołożone przyciskiem "Pokaż więcej")
+function fitDepartures() {
+  const cards = [...departuresList.querySelectorAll(".departureCard")];
+  const total = cards.length;
+
+  cards.forEach(c => c.hidden = false);   // pomiar robimy na wszystkich kartach
+  showMoreBtn.hidden = true;
+  if (total === 0) return;
+
+  const first = cards[0].getBoundingClientRect();
+  if (first.height === 0) return;         // zakładka ukryta, nie da się zmierzyć
+
+  const pitch = total > 1 ? cards[1].getBoundingClientRect().top - first.top : first.height;
+  const firstTop = first.top + window.scrollY;
+  const footerHeight = settings.hideNavBar ? 0 : footer.offsetHeight;
+  const limit = window.innerHeight - footerHeight;
+
+  let perScreen = countFit(firstTop, pitch, first.height, limit);
+
+  if (perScreen < total) {
+    // nie wszystko się mieści: zostaw miejsce na przycisk
+    showMoreBtn.hidden = false;
+    const btnStyle = getComputedStyle(showMoreBtn);
+    const btnHeight = showMoreBtn.getBoundingClientRect().height
+      + (parseFloat(btnStyle.marginTop) || 0)
+      + (parseFloat(btnStyle.marginBottom) || 0);
+    perScreen = countFit(firstTop, pitch, first.height, limit - btnHeight);
+  }
+  perScreen = Math.max(1, perScreen);
+
+  const visible = Math.min(total, perScreen * (1 + extraScreens));
+  cards.forEach((c, i) => c.hidden = i >= visible);
+  showMoreBtn.hidden = visible >= total;
+}
+
+showMoreBtn.addEventListener("click", () => {
+  extraScreens++;
+  fitDepartures();
+});
+
+// ponowne dopasowanie po zmianie rozmiaru okna i po załadowaniu czcionek
+let fitTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(fitTimer);
+  fitTimer = setTimeout(fitDepartures, 150);
+});
+if (document.fonts) document.fonts.ready.then(fitDepartures);
 
 function loadCurTime() {
   const currentDate = new Date();
@@ -202,12 +328,14 @@ const btnCfg = document.querySelector("button.config")
 btnLeft.addEventListener("click", () => {
   if (!profilesData.length) return;
   chosenProfile = (chosenProfile - 1 + profilesData.length) % profilesData.length;
+  extraScreens = 0;
   renderDepartures();
 });
 
 btnRight.addEventListener("click", () => {
   if (!profilesData.length) return;
   chosenProfile = (chosenProfile + 1) % profilesData.length;
+  extraScreens = 0;
   renderDepartures();
 });
 
@@ -215,6 +343,8 @@ btnRight.addEventListener("click", () => {
 
 
 
+
+let stopNamesSet = new Set();
 
 async function loadStopNames() {
   try {
@@ -222,6 +352,7 @@ async function loadStopNames() {
     if (!response.ok) throw new Error(`Błąd HTTP: ${response.status}`);
 
     const names = await response.json();
+    stopNamesSet = new Set(names);
     const datalist = document.querySelector("#stopNamesList");
 
     names.forEach(name => {
@@ -289,9 +420,6 @@ async function loadRoutes(stopName) {
     console.error("Błąd funkcji loadRoutes:", err);
   }
 }
-document.querySelector("#startStopInput").addEventListener("change", (e) => {
-  loadRoutes(e.target.value);
-});
 
 const tabBtns = document.querySelectorAll('button.changeTab')
 const tabs = document.querySelectorAll('div.tab')
@@ -301,6 +429,7 @@ tabBtns.forEach(btn => {
       tab.style.display = "none";
       if (tab.id == btn.id) tab.style.display = "flex";
     })
+    if (btn.id === "schedule") fitDepartures();   // ukryta zakładka nie dawała się zmierzyć
 
   })
 });
@@ -315,6 +444,40 @@ const dialogSaveBtn = dialog.querySelector("button#saveStop")
 const dialogCancelBtn = dialog.querySelector("button#cancel")
 
 let editingId = null;   // id edytowanego profilu, null = tryb dodawania
+
+const profileNameLabel = dialog.querySelector("#typeProfileNameLabel");
+const inputProfileName = dialog.querySelector("input#typeProfileName");
+const finalLinesSpan = dialog.querySelector("span.finalLines");
+const DEFAULT_PROFILE_PLACEHOLDER = "Np. Dom, Praca";
+
+// pole nazwy profilu pokazujemy dopiero po wybraniu przystanku
+function setProfileNameVisible(visible) {
+  profileNameLabel.hidden = !visible;
+  inputProfileName.hidden = !visible;
+}
+
+// "Wybrane linie: ..." pokazujemy dopiero, gdy jest co pokazać
+function updateFinalLines() {
+  const lines = collectLines().map(l => l.line);
+  finalLinesSpan.textContent = `Wybrane linie: ${lines.join(", ")}`;
+  finalLinesSpan.hidden = lines.length === 0;
+}
+let oldStopName;
+inputStopName.addEventListener("change", async () => {
+  const stopName = inputStopName.value;
+  const known = stopNamesSet.has(stopName);
+  console.log("wywolano")
+  setProfileNameVisible(known);
+  inputProfileName.placeholder = known ? stopSuggestion(stopName) : DEFAULT_PROFILE_PLACEHOLDER;
+  if(inputProfileName.value == "" || inputProfileName.value == oldStopName) inputProfileName.value=stopName
+  if(inputProfileName.value.length>16) {inputProfileName.value = "";inputProfileName.placeholder="Wprowadź nazwę profilu (maks 16 znaków)"}
+  oldStopName = stopName
+  await loadRoutes(known ? stopName : "");   // pusta nazwa czyści listę linii
+  updateFinalLines();
+});
+
+// zaznaczanie linii i kierunków na bieżąco odświeża "Wybrane linie"
+document.querySelector("#destinationGroups").addEventListener("change", updateFinalLines);
 
 newStopBtn.addEventListener("click",() => {
   dialog.showModal();
@@ -353,9 +516,13 @@ function collectLines() {
 async function openEditDialog(profile) {
   editingId = profile.id;
   inputStopName.value = profile.name;
+  inputProfileName.value = profile.displayName || stopSuggestion(profile.name);
+  inputProfileName.placeholder = stopSuggestion(profile.name);
+  setProfileNameVisible(true);
 
   await loadRoutes(profile.name);   // narysuj wszystkie linie i kierunki z serwera
   applySavedSelection(profile);     // odznacz to, czego użytkownik wcześniej nie wybrał
+  updateFinalLines();
 
   dialog.showModal();
 }
@@ -363,6 +530,7 @@ async function openEditDialog(profile) {
 dialogSaveBtn.addEventListener("click", () => {
   const stopName = inputStopName.value;
   const lines = collectLines();
+  const displayName = inputProfileName.value.trim() || stopSuggestion(stopName);
   
 
   if (!stopName || lines.length === 0) return;   // nic do zapisania
@@ -371,11 +539,12 @@ dialogSaveBtn.addEventListener("click", () => {
     const profile = state.profiles.find(p => p.id === editingId);
     if (profile) {
       profile.name = stopName;
+      profile.displayName = displayName;
       profile.lines = lines;
     }
   } else {
     const id = Date.now().toString(36) + Math.random().toString(36).slice(2);
-    state.profiles.push({ id, name: stopName, lines });
+    state.profiles.push({ id, name: stopName, displayName, lines });
     if (!state.activeId) state.activeId = id;
   }
 
@@ -393,7 +562,11 @@ dialogCancelBtn.addEventListener("click",()=>{
 dialog.addEventListener("close", () => {
   editingId = null;
   inputStopName.value = "";
+  inputProfileName.value = "";
+  inputProfileName.placeholder = DEFAULT_PROFILE_PLACEHOLDER;
+  setProfileNameVisible(false);
   document.querySelector("#destinationGroups").innerHTML = "";
+  updateFinalLines();
 });
 
 function renderStopCards() {
@@ -412,26 +585,27 @@ function renderStopCards() {
         <span class="stopName"></span>
       </div>
       <div class="center">
-        <i class="ti ti-home"></i>
+        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-bus-stop">${svgBusStop}</svg>
       </div>
       <div class="lower">
-        <span class="lines"></span>
-        <div class="controls">
-          <button class="editStopCard">Edytuj</button>
-          <button class="deleteStopCard">Usuń</button>
-        </div>
+        <button class="editStopCard">
+          ${svgPencil}
+        </button>
+        <button class="deleteStopCard">
+          ${svgTrash}
+        </button>
       </div>
     `;
 
-    card.querySelector(".stopName").textContent = profile.name;
-    card.querySelector(".lines").textContent = (profile.lines || []).map(l => l.line).join(", ");
+    card.querySelector(".stopName").textContent = profile.displayName || stopSuggestion(profile.name);
+    //card.querySelector(".lines").textContent = (profile.lines || []).map(l => l.line).join(", ");
 
     card.querySelector(".editStopCard").addEventListener("click", () => {
       openEditDialog(profile);
     });
 
     card.querySelector(".deleteStopCard").addEventListener("click", () => {
-      if (!confirm(`Usunąć przystanek "${profile.name}"?`)) return;
+      if (!confirm(`Usunąć przystanek "${profile.displayName || profile.name}"?`)) return;
 
       state.profiles = state.profiles.filter(p => p.id !== profile.id);
 
@@ -450,23 +624,103 @@ function renderStopCards() {
 }
 
 
-const hideNavBar = document.querySelector("input#hideNavBar");
-const changeTimeStyle = document.querySelector("input#changeTimeStyle")
-const changeDarkMode = document.querySelector("input#changeDarkMode")
+// ===== USTAWIENIA =====
+const SETTINGS_KEY = "mpkSettings";
 
-changeTimeStyle.addEventListener("change", () => {
-  localStorage.setItem("timeStyle", changeTimeStyle.checked);
-  console.log(localStorage.getItem("timeStyle"))
-  renderDepartures();
-})
+const defaultSettings = {
+  hideNavBar: false,
+  timeMinutes: true,    // true = minuty do odjazdu, false = godzina odjazdu
+  darkMode: false,
+  hideShadows: false,
+  hideDetails: false
+};
 
-if (localStorage.getItem("theme") === "dark") {
-  body.classList.add("dark-mode");
+function loadSettings() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    const saved = (raw && JSON.parse(raw)) || {};
+
+    // bierzemy tylko znane klucze z wartością logiczną (stare lub zepsute wpisy są pomijane)
+    const result = { ...defaultSettings };
+    Object.keys(defaultSettings).forEach(key => {
+      if (typeof saved[key] === "boolean") result[key] = saved[key];
+    });
+    return result;
+  } catch (err) {
+    console.error("Błąd odczytu ustawień:", err);
+    return { ...defaultSettings };
+  }
 }
-changeDarkMode.addEventListener("change", () => {
-  const isDark = body.classList.toggle("dark-mode");
-  localStorage.setItem("theme", isDark ? "dark" : "light");
-})
+
+function saveSettings() {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch (err) {
+    console.error("Błąd zapisu ustawień:", err);
+  }
+}
+
+let settings = loadSettings();
+
+// ustawienie -> checkbox w zakładce
+const settingInputs = {
+  hideNavBar:  document.querySelector("input#hideNavBar"),
+  timeMinutes: document.querySelector("input#changeTimeStyle"),
+  darkMode:    document.querySelector("input#changeDarkMode"),
+  hideShadows: document.querySelector("input#hideShadows"),
+  hideDetails: document.querySelector("input#hideDetails")
+};
+
+// motyw trzeba ustawić od razu; pozostałe ustawienia (pasek, cienie, szczegóły)
+// działają przez CSS na podstawie stanu checkboxów
+body.classList.toggle("dark-mode", settings.darkMode);
+
+Object.entries(settingInputs).forEach(([key, input]) => {
+  input.checked = settings[key];
+
+  input.addEventListener("change", () => {
+    settings[key] = input.checked;
+    saveSettings();
+
+    if (key === "darkMode") body.classList.toggle("dark-mode", input.checked);
+    if (key === "timeMinutes") renderDepartures();
+    if (key === "hideNavBar") hideNav();
+    if (key === "hideDetails" || key === "hideNavBar") fitDepartures();   // zmieniają dostępne miejsce
+  });
+});
+
+// ===== WYSUWANY PASEK NAWIGACJI =====
+// przy ukrytym pasku klik w nazwę przystanku wysuwa go; znika po 5 s od ostatniej aktywności na nim
+const footer = document.querySelector("footer");
+let navTimer = null;
+
+function resetNavTimer() {
+  clearTimeout(navTimer);
+  navTimer = setTimeout(hideNav, 5000);
+}
+
+function showNav() {
+  body.classList.add("show-nav");
+  resetNavTimer();
+}
+
+function hideNav() {
+  body.classList.remove("show-nav");
+  clearTimeout(navTimer);
+}
+
+document.querySelector("button.showNavBar").addEventListener("click", () => {
+  if (!settings.hideNavBar) return;
+  if (body.classList.contains("show-nav")) hideNav();
+  else showNav();
+});
+
+// każda aktywność na pasku (dotyk, ruch myszy, fokus z klawiatury) odnawia 5 s
+["pointerdown", "pointermove", "focusin"].forEach(eventName => {
+  footer.addEventListener(eventName, () => {
+    if (body.classList.contains("show-nav")) resetNavTimer();
+  });
+});
 
 
 
@@ -480,4 +734,4 @@ loadStopNames();
 // zegar co sekundę
 setInterval(loadCurTime, 1000);
 
-setInterval(loadProfiles, 45000);
+setInterval(loadProfiles, 30000);

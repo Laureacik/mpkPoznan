@@ -6,6 +6,10 @@
   --color4: #2A3E4B;
 }
 
+svg.icon-tabler{
+  stroke: var(--color4);
+}
+
 body.dark-mode {
   --color1: #000000;
   --color2: #282A3A;
@@ -17,6 +21,7 @@ body {
   width: 100%;
   margin: 0;
   background-color: var(--color1);
+  overflow: auto;
 }
 
 div.hidden-tabs{
@@ -43,16 +48,17 @@ div.stopCard{
   background-color: var(--color1);
   box-shadow: rgba(149, 157, 165, 0.4) 0px 12px 48px 0px;
 
-  width: 16em;
-  height: 16em;
-  padding: 1em;
+  width: 9em;
+  height: 9em;
+  padding: 0.5em;
   margin: 1em;
-  border-radius: 3em;
+  border-radius: 1.7em;
 
   color: var(--color4);
 }
 
 div.stopCard div{
+  font-size: 1.5em;
   height: 30%;
 }
 div.stopCard div.upper{
@@ -67,18 +73,38 @@ div.stopCard div.center{
   justify-content: center;
   align-items: center;
 }
+
+
 div.stopCard div.lower{
+  width: 70%;
   display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  align-items: center;
+  justify-content: space-evenly;
 }
+div.stopCard div.center button{
+  background-color: inherit;
+}
+div.stopCard div.lower button{
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    background-color: var(--color2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 50%;
+}
+div.stopCard div.lower button i{
+  font-size: 1.25em;
+  color: var(--color4);
+}
+
 div.stopCard div span.new{
-  font-size: 3.5em;
   font-family: "Oswald", sans-serif;
 }
 div.stopCard div.upper span.stopName{
-  font-size: 3.5em;
+  text-align: center;
+  text-wrap: nowrap;
   font-family: "Oswald", sans-serif;
   margin: 0;
 }
@@ -86,22 +112,18 @@ div.stopCard .center button{
   background-color: none;
   border: none;
 }
-div.stopCard i{
-  font-size: 5.5em;
+div.stopCard div.center i{
+  font-size: 2.5rem;
   color: var(--color4);
 }
 
-div.stopCard span.lines{
-  font-size: 1.5em;
-  text-align: center;
-}
 
 
 
 
 header {
-  width: 100vw;
-  
+  width: 95%;
+  margin: auto;
   display: flex;
   align-items: center;
   color: var(--color4);
@@ -110,19 +132,26 @@ header {
 div.stop-name {
   flex: 1;
   display: grid;
-  grid-template-columns: 0.15fr 0.7fr 0.15fr;
+  grid-template-columns: 0.15fr minmax(0,0.7fr) 0.15fr;
   align-items: center;
   min-width: 0;
 }
 
-div.stop-name h1 {
+div.stop-name button.showNavBar{
+  background-color: inherit;
+  border: none;
+  width: 100%;
+  min-width: 0;
+}
+
+div.stop-name button.showNavBar h1 {
   text-align: center;
   color: var(--color4);
 }
 
 button.arrow{
-    width: 4.5rem;
-    height: 4.5rem;
+    width: 3rem;
+    height: 3rem;
     padding: 0;
 
     background-color: var(--color2);
@@ -140,13 +169,13 @@ button.config{
 }
 
 div.stop-name h1{
-  font-size: 6.5em;
+  font-size: 4em;
   margin: 0;
 }
 
 div.stop-name i {
-    font-size: 4.5em;
-    color: var(--color4);
+  font-size: 3em;
+  color: var(--color4);
 }
 
 div.stop-name button:first-child {
@@ -163,9 +192,10 @@ div.time {
   white-space: nowrap;
 }
 
-div.time h1 {
-  margin: 0;
+div.time h1{
   font-size: 6.5em;
+  margin: 0;
+
 }
 
 div.time h1 span.hidden-colon {
@@ -179,13 +209,13 @@ main{
 
 
 div.departureCard {
-  width: 95vw;
+  width: 95%;
   margin: 1em auto;
-  border-radius: 2em;
+  border-radius: 1em;
   box-shadow: rgba(149, 157, 165, 0.4) 0px 12px 48px 0px
 }
 
-:has(input[type='checkbox']#hideShadows:checked) div.departureCard {
+body:has(input#hideShadows:checked) div.departureCard {
   box-shadow: none;
 }
 
@@ -195,18 +225,32 @@ div.departureCard div.upperRow{
   justify-content: space-between;
 }
 div.departureCard div.lowerRow{
-  height: 2.7em;
-  padding: 0.5em;
+  height: 1.5em;
+  padding: 0.25em;
   display: flex;
   flex-direction: row;
   justify-content: space-between;
   align-items: center;
   background-color: var(--color2);
-  border-radius: 0 0 2em 2em;
+  border-radius: 0 0 1em 1em;
 }
 
-:has(input[type='checkbox']#showDetails:checked) div.departureCard div.lowerRow{
+body:has(input#hideDetails:checked) div.departureCard div.lowerRow{
   display: none;
+}
+
+/* ukryty pasek nawigacji: wysuwa się po kliknięciu w nazwę przystanku (klasa show-nav) */
+body:has(input#hideNavBar:checked):not(.show-nav) footer{
+  transform: translateY(100%);
+  visibility: hidden;
+  pointer-events: none;
+  /* visibility przełącza się dopiero po zakończeniu animacji */
+  transition: transform 0.3s ease, visibility 0s linear 0.3s;
+}
+
+/* przy ukrytym pasku treść nie zostawia miejsca na dole, a pasek nakłada się na nią */
+body:has(input#hideNavBar:checked) main{
+  margin-bottom: 1em;
 }
 
 div.departureCard span{
@@ -215,18 +259,18 @@ div.departureCard span{
 }
 
 div.departureCard div.upperRow span{
-  font-size: 4em;
+  font-size: 2em;
   font-family: "Oswald", sans-serif; 
 }
 
 div.departureCard div.lowerRow span{
-  font-size: 1.5em;
+  font-size: 0.8em;
 }
 
 
 div.departureCard div.lowerRow svg{
-  height: 4.5rem;
-  padding: 0.6rem;
+  height: 2.3rem;
+  padding: 0.2rem;
   fill: var(--color4);
 }
 
@@ -234,15 +278,42 @@ div.departureCard div.lowerRow span.delayed{
   color: tomato;
 }
 
+button.showMore{
+  display: block;
+  margin: auto;
+  padding: 0.6em 1.2em;
+  font-size: 0.8em;
+  color: var(--color4);
+  background-color: var(--color2);
+  border: 0;
+  border-radius: 1em;
+}
 
+button.showMore[hidden]{
+  display: none;
+}
+
+div.settings{
+  margin: 2em;
+}
+
+div.settings .toggle{
+  margin: 1.5em auto;
+}
+
+div.settings .toggle label{
+  color: var(--color4);
+  font-size: 1em;
+}
 
 
 
 footer{
   position: fixed;
   bottom: 0;
+  transition: transform 0.3s ease, visibility 0s;
   height: 5.5em;
-  width: 100vw;
+  width: 100%;
   display: flex;
   flex-direction: row;
   justify-content:space-evenly;
@@ -259,6 +330,7 @@ footer div svg{
   fill: var(--color4)
 }
 footer div p{
+  font-size: 0.7rem;
   margin: 0.6rem;
   color: var(--color4);
 }
@@ -269,18 +341,11 @@ footer div button{
   border: none;
 }
 
-@media screen and (min-width: 870px){
-  div.time{
-    display: block;
-  }
 
-  div.departureCard div.upperRow span.endStop{
-    display: block;
-  }
-}
 
 dialog#editStopDialog{
-  width: min(90vw, 40em);
+  width: 70%;
+  max-height: 90%;
   padding: 2em;
   border: none;
   border-radius: 3em;
@@ -288,19 +353,27 @@ dialog#editStopDialog{
   background-color: var(--color1);
   color: var(--color4);
   box-shadow: rgba(149, 157, 165, 0.4) 0px 12px 48px 0px;
+
+  overflow:auto;
 }
 
-dialog#editStopDialog input#startStopInput{
+dialog#editStopDialog input[type="text"]{
   width: 100%;
   box-sizing: border-box;
   padding: 0.6em;
-  font-size: 1.5em;
+  margin: 0.6em 0;
+  font-size: 1em;
   border: 2px solid var(--color4);
   background: transparent;
   color: var(--color4);
 }
 
 
+
+/* atrybut hidden ma wygrywać z innymi regułami display w dialogu */
+dialog#editStopDialog [hidden]{
+  display: none;
+}
 
 dialog#editStopDialog #destinationGroups{
   overflow: auto;
@@ -309,7 +382,7 @@ dialog#editStopDialog #destinationGroups{
 
 dialog#editStopDialog #destinationGroups .linesBlock{
   color: var(--color4);
-  font-size: 1.6em;
+  font-size: 1em;
 }
 
 dialog#editStopDialog #destinationGroups .linesBlock .line-block label{
@@ -343,4 +416,163 @@ dialog#editStopDialog #destinationGroups .linesBlock .routes-block label{
 
 dialog#editStopDialog #destinationGroups .linesBlock:has(.line-block input:checked) .routes-block{
   display: block;
+}
+
+dialog#editStopDialog span.finalLines, dialog#editStopDialog>label{
+  font-family: Oswald;
+  font-size: 1em;
+  color: var(--color4);
+}
+
+dialog#editStopDialog #controls{
+  width: 40%;
+  margin: 0.6em auto;
+  display: flex;
+  justify-content: space-evenly;
+}
+
+dialog#editStopDialog #controls button{
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  background-color: var(--color2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+}
+
+
+dialog#editStopDialog #controls i{
+  color: var(--color4);
+  font-size: 1.5em;
+}
+
+
+
+
+.toggle {
+  position: relative;
+  box-sizing: border-box;
+}
+.toggle input[type="checkbox"] {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 10;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  opacity: 0;
+}
+.toggle label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+}
+.toggle label:before {
+  content: '';
+  width: 70px;
+  height: 40px;
+  background: var(--color1);
+  border: 2px solid var(--color2);
+  box-shadow: inset -30px 0 0 var(--color2);
+  position: relative;
+  display: inline-block;
+  border-radius: 20px;
+  box-sizing: border-box;
+  transition: 0.25s ease-in-out;
+}
+.toggle input[type="checkbox"]:checked + label:before {
+  box-shadow: inset 30px 0 0 var(--color4);
+}
+
+@media screen and (min-width: 768px){
+  div.time{
+    display: block;
+  }
+
+  div.departureCard div.upperRow span.endStop{
+    display: block;
+  }
+
+  header div.stop-name h1{
+    font-size: 6.5em;
+  }
+  header button.arrow{
+    width: 4.5rem;
+    height: 4.5rem;
+  }
+  header div.stop-name button i {
+    font-size: 4.5em;
+  }
+
+  div.stopCard{
+    width: 16em;
+    height: 16em;
+    padding: 1em;
+    margin: 1em;
+    border-radius: 3em;
+  }
+  div.stopCard div, div.stopCard div.lower button i{
+    font-size: 4em;
+  }
+  div.stopCard div.lower button{
+    width: 4.5rem;
+    height: 4.5rem;
+  }
+  div.stopCard div.center i{
+    font-size: 5rem;
+  }
+
+  div.departureCard{
+    border-radius: 2em;
+  }
+  div.departureCard div.lowerRow{
+    border-radius: 0 0 2em 2em;
+  }
+  div.departureCard div.upperRow span{
+    font-size: 4em;
+  }
+  div.departureCard div.lowerRow span{
+    font-size: 1.5em;
+  }
+  div.departureCard div.lowerRow{
+    height: 2.7em;
+    padding: 0.5em;
+  }
+  div.departureCard div.lowerRow svg{
+    height: 4.5rem;
+    padding: 1rem;
+  }
+
+  div.settings .toggle label{
+    font-size: 1.5em;
+  }
+
+  footer div p{
+    font-size: 0.9rem;
+  }
+
+  button.showMore{
+    font-size: 1.5em;
+    border-radius: 2em;
+  }
+
+
+  dialog#editStopDialog span.finalLines, dialog#editStopDialog>label,dialog#editStopDialog input[type="text"]{
+    font-size: 1.5em;
+  }
+  dialog#editStopDialog #destinationGroups .linesBlock{
+    font-size: 1.6em;
+  }
+  dialog#editStopDialog #controls button{
+    width: 4.5rem;
+    height: 4.5rem;
+  }
+  dialog#editStopDialog #controls i{
+    font-size: 2.5em;
+  }
 }
