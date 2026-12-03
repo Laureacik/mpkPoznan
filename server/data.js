@@ -25,6 +25,8 @@ const UPDATE_MINUTE = 30;
 const RETRY_DELAY_MS = Number(process.env.GTFS_RETRY_MS || 30 * 60 * 1000);
 const MAX_RETRIES = 4;
 const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
+// gdy rozkład wygasł, serwer próbuje pobrać nowy co najwyżej raz na godzinę (ZTM bywa spóźniony z publikacją nowego)
+const EXPIRED_RETRY_MS = Number(process.env.GTFS_EXPIRED_RETRY_MS || 60 * 60 * 1000);
 
 const stamp = () => new Date().toISOString();
 
@@ -86,6 +88,19 @@ let routesData = [];
 let tripsData = [];
 let calendarData = [];
 let calendarDatesData = [];
+let lastServiceDate = "";   // ostatni dzień, na który rozkład ma usługi (RRRRMMDD)
+
+const ymdOf = d => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+
+function computeLastServiceDate(d) {
+  let last = "";
+  for (const r of d.calendar) if (r.end_date && r.end_date > last) last = r.end_date;
+  for (const r of d.calendarDates) {
+    const date = String(r.date).trim();
+    if (String(r.exception_type).trim() === "1" && date > last) last = date;
+  }
+  return last;
+}
 
 function applyData(d) {
   stopsData = d.stops;
@@ -94,7 +109,11 @@ function applyData(d) {
   tripsData = d.trips;
   calendarData = d.calendar;
   calendarDatesData = d.calendarDates;
+  lastServiceDate = computeLastServiceDate(d);
 }
+
+// true, gdy dzisiejsza data jest już po ostatnim dniu obowiązywania rozkładu (wtedy nie ma żadnych aktywnych usług)
+const isExpired = (now = new Date()) => lastServiceDate !== "" && ymdOf(now) > lastServiceDate;
 
 const releaseData = () => applyData({ stops: [], stopTimes: [], routes: [], trips: [], calendar: [], calendarDates: [] });
 
@@ -111,7 +130,7 @@ if (hasFiles(dir)) {
   try {
     const t0 = Date.now();
     applyData(readDir(dir));
-    console.log(`GTFS: wczytano dane z dysku (${stopTimesData.length} wierszy stop_times, ${Date.now() - t0} ms)`);
+    console.log(`GTFS: wczytano dane z dysku (${stopTimesData.length} wierszy stop_times, ${Date.now() - t0} ms), rozkład ważny do ${lastServiceDate}`);
   } catch (err) {
     console.error("GTFS: nie udało się wczytać danych z dysku:", err.message);
     releaseData();
@@ -210,6 +229,9 @@ function swapIn() {
 }
 
 let updating = false;
+let nextEnsureAt = 0;      // najwcześniejszy moment kolejnego pobrania wywołanego wygaśnięciem rozkładu
+let lastSuccessMs = 0;     // kiedy ostatnio aktualizacja się udała
+const lastUpdate = { time: null, ok: null, error: null };
 
 async function updateGtfs() {
   if (updating) {
@@ -217,6 +239,7 @@ async function updateGtfs() {
     return false;
   }
   updating = true;
+  nextEnsureAt = Date.now() + EXPIRED_RETRY_MS;   // świeża próba odsuwa kolejne wywoływane wygaśnięciem
 
   try {
     console.log(`${stamp()} GTFS: pobieranie...`);
@@ -225,10 +248,14 @@ async function updateGtfs() {
 
     const t0 = Date.now();
     swapIn();   // synchronicznie, kilka sekund bez obsługi zapytań
-    console.log(`${stamp()} GTFS: zaktualizowano (${stopTimesData.length} wierszy stop_times, ${Date.now() - t0} ms)`);
+    console.log(`${stamp()} GTFS: zaktualizowano (${stopTimesData.length} wierszy stop_times, ${Date.now() - t0} ms), rozkład ważny do ${lastServiceDate}`);
+    Object.assign(lastUpdate, { time: stamp(), ok: true, error: null });
+    lastSuccessMs = Date.now();
+    if (isExpired()) console.warn(`${stamp()} GTFS: pobrany rozkład jest ważny tylko do ${lastServiceDate}, ZTM jeszcze nie opublikował nowego`);
     return true;
   } catch (err) {
     console.error(`${stamp()} GTFS: aktualizacja nieudana, zostają dotychczasowe dane: ${err.message}`);
+    Object.assign(lastUpdate, { time: stamp(), ok: false, error: err.message });
     return false;
   } finally {
     fs.rmSync(newDir, { recursive: true, force: true });
@@ -238,9 +265,16 @@ async function updateGtfs() {
 
 // przy pierwszym uruchomieniu (brak danych na dysku) pobiera rozkład, bez niego serwer nie ma czego serwować
 async function initGtfs() {
-  if (stopsData.length) return;
-  console.log("GTFS: brak danych na dysku, pobieram...");
-  if (!(await updateGtfs())) throw new Error("nie udało się pobrać danych GTFS");
+  if (!stopsData.length) {
+    console.log("GTFS: brak danych na dysku, pobieram...");
+    if (!(await updateGtfs())) throw new Error("nie udało się pobrać danych GTFS");
+    return;
+  }
+
+  if (isExpired()) {
+    console.log(`GTFS: rozkład z dysku wygasł (ważny do ${lastServiceDate}), pobieram aktualny...`);
+    await updateGtfs();   // błąd nie zatrzymuje startu: serwer rusza ze starymi danymi i ponawia próby w tle
+  }
 }
 
 // ===============================
@@ -265,15 +299,44 @@ function dataAgeMs() {
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+let retryLoopRunning = false;
+
 async function runUpdateWithRetry() {
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-    if (await updateGtfs()) return true;
-    if (attempt < MAX_RETRIES) {
-      console.log(`${stamp()} GTFS: ponowna próba za ${Math.round(RETRY_DELAY_MS / 60000)} min`);
-      await sleep(RETRY_DELAY_MS);
+  if (retryLoopRunning) return false;
+  retryLoopRunning = true;
+  const startedAt = Date.now();
+  try {
+    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+      if (await updateGtfs()) return true;
+      if (attempt < MAX_RETRIES) {
+        console.log(`${stamp()} GTFS: ponowna próba za ${Math.round(RETRY_DELAY_MS / 60000)} min`);
+        await sleep(RETRY_DELAY_MS);
+        if (lastSuccessMs > startedAt) return true;   // w międzyczasie udało się pobrać dane (np. po zapytaniu klienta)
+      }
     }
+    return false;
+  } finally {
+    retryLoopRunning = false;
   }
-  return false;
+}
+
+// samoleczenie: jeśli rozkład wygasł (np. nocna aktualizacja się nie udała), kolejne zapytania uruchamiają pobranie nowego
+function ensureFresh() {
+  if (!isExpired() || updating || Date.now() < nextEnsureAt) return;
+
+  console.log(`${stamp()} GTFS: rozkład wygasł (ważny do ${lastServiceDate}), próbuję pobrać nowy`);
+  updateGtfs();   // pojedyncza próba; kolejną uruchomi dopiero zapytanie po upływie przerwy
+}
+
+function status() {
+  const age = dataAgeMs();
+  return {
+    loaded: stopsData.length > 0,
+    validUntil: lastServiceDate || null,
+    expired: isExpired(),
+    dataAgeHours: Number.isFinite(age) ? Math.round(age / 3600000) : null,
+    lastUpdate: { ...lastUpdate }
+  };
 }
 
 function scheduleNext() {
@@ -289,8 +352,8 @@ function scheduleNext() {
 
 // po restarcie po dłuższej przerwie nadrabiamy zaległą aktualizację w tle
 function scheduleGtfsUpdates() {
-  if (dataAgeMs() > STALE_AFTER_MS) {
-    console.log("GTFS: dane starsze niż doba, aktualizuję w tle");
+  if (dataAgeMs() > STALE_AFTER_MS || (isExpired() && Date.now() >= nextEnsureAt)) {
+    console.log("GTFS: dane starsze niż doba lub wygasłe, aktualizuję w tle");
     runUpdateWithRetry();
   }
   scheduleNext();
@@ -310,5 +373,8 @@ module.exports = {
   scheduleGtfsUpdates,
   msUntilNextRun,
   dataAgeMs,
+  isExpired,
+  ensureFresh,
+  status,
   downloadRT
 };

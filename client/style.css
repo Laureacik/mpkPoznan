@@ -207,7 +207,10 @@ main{
   margin-bottom: 6.5em;
 }
 
-
+span.depArrTime{
+  display: flex;
+  align-items: center;
+}
 div.departureCard {
   width: 95%;
   margin: 1em auto;

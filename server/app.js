@@ -163,17 +163,18 @@ const showDepartures = async (qty = 5, rows, feed) => {
   const currentDate = new Date();
   const currentTime = currentDate.toTimeString().slice(0, 8);
   const activeServiceIds = new Set(getActiveServiceIds());
-
   const stopTimes = await Promise.all(
     rows
       .filter(row => {
         const trip = tripById.get(row.trip_id);
+        //console.log("row" + trip && activeServiceIds.has(trip.service_id))
         return trip && activeServiceIds.has(trip.service_id);
       })
       .map(async d => {
         const trip = tripById.get(d.trip_id);
         const delay = await getDelay(d.trip_id, feed);
         const finalStop = finalStopMap.get(d.trip_id);
+        //console.log("d: "+d)
         return {
           routeId: trip.route_id,
           headsign: trip.trip_headsign,
@@ -188,7 +189,6 @@ const showDepartures = async (qty = 5, rows, feed) => {
         };
       })
   );
-
   return stopTimes
     .sort((a, b) => a.compTime.localeCompare(b.compTime))
     .filter(dep => dep.compTime > currentTime)

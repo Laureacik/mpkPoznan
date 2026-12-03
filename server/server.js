@@ -202,6 +202,8 @@ async function getProfileDepartures(p) {
 }
 
 app.post("/api/departures", departuresLimiter, async (req, res) => {
+  data.ensureFresh();   // jeśli rozkład wygasł, uruchamia pobranie nowego w tle
+
   const input = req.body && req.body.profiles;
 
   if (!Array.isArray(input) || input.length > 10) {
@@ -230,6 +232,11 @@ app.post("/api/departures", departuresLimiter, async (req, res) => {
 // ===============================
 // API
 // ===============================
+
+// stan rozkładu: do kiedy jest ważny, czy wygasł i jak poszła ostatnia aktualizacja
+app.get("/api/status", (req, res) => {
+  res.json(data.status());
+});
 
 app.get("/api/time", (req, res) => {
   const currentDate = new Date();

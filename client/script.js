@@ -158,6 +158,7 @@ async function loadProfiles() {
     if (!response.ok) throw new Error(`Błąd HTTP: ${response.status}`);
 
     const data = await response.json();
+    console.log(data)
     profilesData = data.map((p, i) => ({ ...p, displayName: sent[i]?.displayName }));
     renderDepartures();
   } catch (err) {
